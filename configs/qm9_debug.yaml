@@ -1,0 +1,45 @@
+# Fast smoke-test config: GEOM-QM9, a small model, a handful of molecules.
+# Use this to shake out the pipeline end-to-end before committing a GPU to GEOM-Drugs.
+#
+#   python -m geom_diffusion.preprocess --config geom_diffusion/configs/qm9_debug.yaml
+#   python -m geom_diffusion.train      --config geom_diffusion/configs/qm9_debug.yaml
+
+_base_: default.yaml
+
+data:
+  cache_dir: data/geom_cache_qm9
+  subsets: [qm9]
+  atom_types: [C, N, O, F]
+  max_atoms: 30
+  max_conformers_per_molecule: 2
+  limit_molecules: 5000
+  preprocess_workers: 8
+  num_workers: 2
+
+model:
+  d_model: 128
+  edge_dim: 32
+  num_layers: 4
+  num_heads: 4
+
+diffusion:
+  num_timesteps: 200
+
+rollout:
+  steps: 3
+
+training:
+  epochs: 5
+  batch_size: 16
+  warmup_steps: 50
+  max_val_batches: 10
+  sample_every_epochs: 1
+  num_eval_samples: 32
+
+sampling:
+  num_samples: 64
+  num_steps: 100
+
+logging:
+  run_name: qm9_debug
+  log_every_steps: 10

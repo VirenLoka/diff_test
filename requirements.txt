@@ -1,0 +1,10 @@
+# Core (the model is plain PyTorch -- no torch_geometric / DGL needed).
+torch>=2.1
+numpy>=1.24
+PyYAML>=6.0
+tqdm>=4.65
+rdkit>=2023.3          # molecule parsing, sanitization and validity metrics
+
+# Optional experiment tracking; both are import-guarded and can be omitted.
+tensorboard>=2.13
+# wandb>=0.16

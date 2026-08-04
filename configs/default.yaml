@@ -1,0 +1,149 @@
+# =====================================================================================
+# GEOM-Drugs joint 3D + graph diffusion -- default configuration.
+#
+#   1. tar -xzf 4327252                       # -> rdkit_folder/
+#   2. python -m geom_diffusion.preprocess --config geom_diffusion/configs/default.yaml
+#   3. python -m geom_diffusion.train      --config geom_diffusion/configs/default.yaml
+#   4. python -m geom_diffusion.inference  --checkpoint runs/geom_drugs/best.pt
+#
+# Every value here is overridable from the CLI, e.g.
+#   python -m geom_diffusion.train --set training.batch_size=16 rollout.steps=3
+# =====================================================================================
+
+data:
+  # Path to the extracted archive. Either the rdkit_folder itself or its parent works.
+  geom_root: data/rdkit_folder
+  cache_dir: data/geom_cache_drugs
+  subsets: [drugs]              # [drugs], [qm9], or [drugs, qm9]
+  overwrite_cache: false
+
+  remove_hydrogens: true        # heavy-atom-only, the standard GEOM-Drugs setup
+  kekulize: true                # integral bond orders keep the valency penalty exact
+  atom_types: [C, N, O, F, P, S, Cl, Br, I, B, Si, Se]
+  charges: [-2, -1, 0, 1, 2]
+
+  min_atoms: 2
+  max_atoms: 72                 # covers ~99% of GEOM-Drugs heavy-atom counts
+  max_conformers_per_molecule: 5   # top-k by Boltzmann weight
+  split_ratios: [0.8, 0.1, 0.1]    # hashed per molecule, so conformers never leak
+  limit_molecules: null         # set to e.g. 5000 for a fast smoke test
+
+  preprocess_workers: 16
+  preprocess_chunksize: 16
+
+  num_workers: 8
+  pin_memory: true
+  prefetch_factor: 2
+  random_rotation: false        # the denoiser is equivariant by construction
+
+  # --- Unconditional today. Flip `enabled` to train a conditional model; the properties
+  # --- listed here are already stored by preprocessing, so no re-preprocessing needed.
+  conditioning:
+    enabled: false
+    properties: []              # any of: relativeenergy, boltzmannweight, totalenergy, ensembleenergy
+    normalize: true
+    dropout_prob: 0.1           # classifier-free guidance dropout
+
+model:
+  d_model: 256
+  edge_dim: 64
+  num_layers: 8
+  num_heads: 8
+  ffn_mult: 4.0
+  dropout: 0.0
+  num_rbf: 32
+  rbf_cutoff: 15.0
+  edge_node_dim: 32             # node width projected into the edge update
+  coord_scale: 1.0
+  update_coords_every_layer: true
+  layer_checkpointing: false    # extra memory relief; slower. Try if OOM persists.
+
+diffusion:
+  num_timesteps: 500
+  schedule: cosine              # cosine | polynomial | linear
+  cosine_s: 0.008
+  discrete_prior: marginal      # noise toward the dataset marginals, not uniform
+  eta: 1.0                      # 1.0 = ancestral DDPM; lower = more DDIM-like
+  position_scale: 1.0           # multiplies Angstroms during training; undone at sampling
+
+# --- The multi-step objective ---------------------------------------------------------
+# Each optimizer step noises a real molecule to a random t, then unrolls `steps` reverse
+# steps. `strided_to_zero` spreads those jumps all the way down to t=0, so the trajectory
+# ends on a *complete* molecule and the terminal valency penalty is meaningful.
+rollout:
+  steps: 5
+  schedule: strided_to_zero     # strided_to_zero | consecutive
+  t_start_min_frac: 0.0
+  t_start_max_frac: 1.0
+  categorical_sampler: gumbel_st   # gumbel_st | gumbel_soft | soft | hard
+  gumbel_tau: 1.0
+  stochastic_positions: true
+  grad_checkpointing: true      # recompute each step's forward instead of storing it
+  detach_intermediate: false    # true => gradient only on the final step
+
+backprop:
+  # every_n_steps (default): unroll all `rollout.steps`, then ONE backward through the
+  #   whole chain -- the terminal chemistry signal reaches every step.
+  # per_step: backward + optimizer step after each reverse step, detaching in between.
+  mode: every_n_steps
+
+loss:
+  atom_weight: 1.0
+  charge_weight: 0.5
+  bond_weight: 2.0
+  pos_weight: 1.0
+  valency_weight: 0.1           # differentiable over-valence penalty on the final state
+  isolated_weight: 0.0          # optional "no isolated atoms" term
+  valency_charge_relief: true   # let N+ take 4 bonds, O- take 1
+  final_step_weight: 1.0        # weight on the last step's denoising loss
+  every_step_weight: 0.0        # >0 also averages the denoising loss over all steps
+  pos_snr_gamma: 5.0            # min-SNR-gamma cap on the position loss weight
+
+training:
+  mode: rollout                 # rollout | single_step (plain DDPM, useful as a baseline)
+  device: auto
+  seed: 0
+  deterministic: false
+  amp: bf16                     # bf16 | fp16 | none
+
+  epochs: 300
+  batch_size: 32
+  eval_batch_size: 64
+  gradient_accumulation_steps: 1
+  max_val_batches: 50           # 0 = the whole val split
+
+  learning_rate: 2.0e-4
+  weight_decay: 1.0e-12
+  betas: [0.9, 0.999]
+  adam_eps: 1.0e-8
+  grad_clip: 1.0
+  warmup_steps: 1000
+  lr_schedule: cosine           # cosine | linear | constant
+  min_lr_ratio: 0.05
+
+  ema: true
+  ema_decay: 0.999
+
+  monitor: loss                 # checkpoint selection metric (lower is better)
+  save_every_epochs: 1
+  sample_every_epochs: 5
+  num_eval_samples: 128
+  compute_novelty: true
+  resume: null                  # path to a .pt to resume from
+
+sampling:
+  num_samples: 1000
+  batch_size: 64
+  num_steps: null               # null = use all diffusion.num_timesteps
+  guidance_scale: 1.0           # >1 needs a conditional model
+  seed: 0
+
+logging:
+  dir: runs
+  run_name: geom_drugs
+  level: INFO
+  log_every_steps: 50
+  csv_name: metrics.csv
+  tensorboard: true
+  wandb: false
+  wandb_project: geom-diffusion
