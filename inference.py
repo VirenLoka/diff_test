@@ -1,12 +1,12 @@
 """Sampling from a trained checkpoint.
 
-Also exposes :func:`generate_molecules`, which :mod:`geom_diffusion.train` calls to run
+Also exposes :func:`generate_molecules`, which :mod:`train` calls to run
 validity checks during training.
 
 Usage::
 
-    python -m geom_diffusion.inference --checkpoint runs/geom/best.pt --num-samples 1000
-    python -m geom_diffusion.inference --checkpoint runs/geom/best.pt \
+    python inference.py --checkpoint runs/geom/best.pt --num-samples 1000
+    python inference.py --checkpoint runs/geom/best.pt \
         --set sampling.num_steps=250 sampling.guidance_scale=2.0
 """
 
@@ -22,12 +22,12 @@ import numpy as np
 import torch
 from tqdm.auto import tqdm
 
-from .chem import ChemVocab, build_molecule, evaluate_molecules, mol_to_smiles
-from .config import Config, add_config_args, load_config
-from .dataset import DataStatistics
-from .diffusion import MolState, MolecularDiffusion
-from .model import build_model
-from .utils import load_checkpoint, resolve_device, set_seed, setup_logging
+from chem import ChemVocab, build_molecule, evaluate_molecules, mol_to_smiles
+from config import Config, add_config_args, load_config
+from dataset import DataStatistics
+from diffusion import MolState, MolecularDiffusion
+from model import build_model
+from utils import load_checkpoint, resolve_device, set_seed, setup_logging
 
 logger = logging.getLogger(__name__)
 

@@ -1,8 +1,8 @@
 # Fast smoke-test config: GEOM-QM9, a small model, a handful of molecules.
 # Use this to shake out the pipeline end-to-end before committing a GPU to GEOM-Drugs.
 #
-#   python -m geom_diffusion.preprocess --config geom_diffusion/configs/qm9_debug.yaml
-#   python -m geom_diffusion.train      --config geom_diffusion/configs/qm9_debug.yaml
+#   python preprocess.py --config configs/qm9_debug.yaml
+#   python train.py      --config configs/qm9_debug.yaml
 
 _base_: default.yaml
 

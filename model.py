@@ -29,7 +29,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint as grad_checkpoint
 
-from .chem import ChemVocab
+from chem import ChemVocab
 
 logger = logging.getLogger(__name__)
 

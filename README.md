@@ -6,15 +6,14 @@ multiple reverse diffusion steps and backpropagates through the whole chain at o
 the model is optimised for *where the trajectory lands* rather than only for local
 denoising quality.
 
-Self-contained under `geom_diffusion/` — it does not touch the ABFormer code at the
-repository root.
+All commands below are run from the `geom_diffusion/` project root.
 
 ---
 
 ## 1. Install
 
 ```bash
-pip install -r geom_diffusion/requirements.txt
+pip install -r requirements.txt
 ```
 
 No `torch_geometric` / DGL dependency: batches are dense and padded, which is what the
@@ -41,7 +40,7 @@ rdkit_folder/
 ## 3. Verify the install (do this first)
 
 ```bash
-python -m geom_diffusion.smoke_test --device cuda
+python smoke_test.py --device cuda
 ```
 
 Runs in seconds on synthetic data — no download needed. It checks forward shapes, E(3)
@@ -52,7 +51,7 @@ preprocessing.**
 ## 4. Preprocess
 
 ```bash
-python -m geom_diffusion.preprocess --config geom_diffusion/configs/default.yaml
+python preprocess.py --config configs/default.yaml
 ```
 
 Reading ~300k pickles per epoch would dominate training, so this makes one parallel
@@ -63,7 +62,7 @@ It also computes the dataset marginals and molecule-size histogram the diffusion
 Smoke-test the data path on a small slice first:
 
 ```bash
-python -m geom_diffusion.preprocess --set data.limit_molecules=2000 data.cache_dir=data/geom_tiny
+python preprocess.py --set data.limit_molecules=2000 data.cache_dir=data/geom_tiny
 ```
 
 Splits are hashed **per molecule**, so conformers of the same molecule never straddle
@@ -72,13 +71,13 @@ train/val/test.
 ## 5. Train
 
 ```bash
-python -m geom_diffusion.train --config geom_diffusion/configs/default.yaml
+python train.py --config configs/default.yaml
 ```
 
 Anything is overridable inline:
 
 ```bash
-python -m geom_diffusion.train --set training.batch_size=16 rollout.steps=8 model.d_model=384
+python train.py --set training.batch_size=16 rollout.steps=8 model.d_model=384
 ```
 
 Outputs land in `runs/<run_name>/`: `train.log`, `metrics.csv`, `history.jsonl`,
@@ -87,7 +86,7 @@ TensorBoard events, plus `last.pt` / `best.pt`.
 ## 6. Sample
 
 ```bash
-python -m geom_diffusion.inference --checkpoint runs/geom_drugs/best.pt --num-samples 1000
+python inference.py --checkpoint runs/geom_drugs/best.pt --num-samples 1000
 ```
 
 Writes `samples.sdf` (with 3D coordinates), `samples.smi` and `metrics.json`

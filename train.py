@@ -16,8 +16,8 @@ backward pass instead of being stored (``rollout.grad_checkpointing``).
 
 Usage::
 
-    python -m geom_diffusion.train --config geom_diffusion/configs/default.yaml
-    python -m geom_diffusion.train --set backprop.mode=per_step rollout.steps=3
+    python train.py --config configs/default.yaml
+    python train.py --set backprop.mode=per_step rollout.steps=3
 """
 
 from __future__ import annotations
@@ -35,12 +35,12 @@ from torch.optim import AdamW
 from torch.optim.lr_scheduler import LambdaLR
 from tqdm.auto import tqdm
 
-from .chem import ChemVocab, evaluate_molecules
-from .config import Config, add_config_args, load_config
-from .dataset import build_dataloaders, move_batch, normalize_conditioning
-from .diffusion import MolecularDiffusion
-from .model import build_model
-from .utils import (
+from chem import ChemVocab, evaluate_molecules
+from config import Config, add_config_args, load_config
+from dataset import build_dataloaders, move_batch, normalize_conditioning
+from diffusion import MolecularDiffusion
+from model import build_model
+from utils import (
     EMA,
     MetricDict,
     MetricTracker,
@@ -301,7 +301,7 @@ class Trainer:
 
     def sample_and_score(self, epoch: int) -> Dict[str, float]:
         """Generate a small batch and report RDKit validity / uniqueness / novelty."""
-        from .inference import generate_molecules
+        from inference import generate_molecules
 
         num_samples = int(self.cfg.training.get("num_eval_samples", 128))
         if num_samples <= 0:

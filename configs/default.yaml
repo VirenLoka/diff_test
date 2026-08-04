@@ -2,12 +2,12 @@
 # GEOM-Drugs joint 3D + graph diffusion -- default configuration.
 #
 #   1. tar -xzf 4327252                       # -> rdkit_folder/
-#   2. python -m geom_diffusion.preprocess --config geom_diffusion/configs/default.yaml
-#   3. python -m geom_diffusion.train      --config geom_diffusion/configs/default.yaml
-#   4. python -m geom_diffusion.inference  --checkpoint runs/geom_drugs/best.pt
+#   2. python preprocess.py --config configs/default.yaml
+#   3. python train.py      --config configs/default.yaml
+#   4. python inference.py  --checkpoint runs/geom_drugs/best.pt
 #
 # Every value here is overridable from the CLI, e.g.
-#   python -m geom_diffusion.train --set training.batch_size=16 rollout.steps=3
+#   python train.py --set training.batch_size=16 rollout.steps=3
 # =====================================================================================
 
 data:

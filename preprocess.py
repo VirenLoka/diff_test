@@ -9,14 +9,14 @@ The archive downloaded from Harvard Dataverse (datafile ``4327252``) unpacks to:
         qm9/*.pickle
 
 Reading ~300k pickles per epoch would dominate training time, so this script does a
-single streaming pass and writes flat binary arrays that :mod:`geom_diffusion.dataset`
+single streaming pass and writes flat binary arrays that :mod:`dataset`
 opens with ``np.memmap``. Nothing is ever fully materialised in RAM, so the pass runs in
 a few GB regardless of how large the source archive is.
 
 Usage::
 
     tar -xzf 4327252                     # produces ./rdkit_folder
-    python -m geom_diffusion.preprocess --config geom_diffusion/configs/default.yaml
+    python preprocess.py --config configs/default.yaml
 """
 
 from __future__ import annotations
@@ -34,9 +34,9 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 from tqdm.auto import tqdm
 
-from .chem import ChemVocab
-from .config import Config, add_config_args, load_config
-from .utils import setup_logging
+from chem import ChemVocab
+from config import Config, add_config_args, load_config
+from utils import setup_logging
 
 logger = logging.getLogger(__name__)
 

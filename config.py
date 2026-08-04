@@ -4,7 +4,7 @@ Every entry point (preprocess / train / inference) is driven by a single YAML fi
 Configs support single-level inheritance through a top-level ``_base_`` key, and any
 value can be overridden from the command line::
 
-    python -m geom_diffusion.train --config geom_diffusion/configs/default.yaml \
+    python train.py --config configs/default.yaml \
         --set training.batch_size=16 model.d_model=512 rollout.steps=8
 """
 

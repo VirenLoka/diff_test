@@ -5,7 +5,7 @@ transformer that already attends over every atom pair, and a dense ``[B, N, N, .
 bond tensor is exactly what the discrete bond diffusion needs. That also keeps the whole
 package free of a ``torch_geometric`` dependency.
 
-Run :mod:`geom_diffusion.preprocess` first to build the cache this module reads.
+Run :mod:`preprocess` first to build the cache this module reads.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader, Dataset
 
-from .chem import ChemVocab
+from chem import ChemVocab
 
 logger = logging.getLogger(__name__)
 
@@ -154,7 +154,7 @@ class GeomDataset(Dataset):
         if not os.path.exists(meta_path):
             raise FileNotFoundError(
                 f"No preprocessed cache at {self.cache_dir}. Run:\n"
-                f"  python -m geom_diffusion.preprocess --config <your-config>.yaml"
+                f"  python preprocess.py --config <your-config>.yaml"
             )
         with open(meta_path) as handle:
             self.meta = json.load(handle)

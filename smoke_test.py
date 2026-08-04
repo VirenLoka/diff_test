@@ -3,8 +3,8 @@
 Run this **first** on the GPU box, before committing time to preprocessing or training.
 It takes a few seconds and catches shape errors, broken equivariance and dead gradients::
 
-    python -m geom_diffusion.smoke_test
-    python -m geom_diffusion.smoke_test --device cuda --num-atoms 24 --batch-size 4
+    python smoke_test.py
+    python smoke_test.py --device cuda --num-atoms 24 --batch-size 4
 
 What it checks:
   1. denoiser forward shapes
@@ -27,12 +27,12 @@ from typing import Dict
 import numpy as np
 import torch
 
-from .chem import ChemVocab, evaluate_molecules
-from .config import Config
-from .dataset import DataStatistics
-from .diffusion import MolecularDiffusion
-from .model import build_model
-from .utils import count_parameters, set_seed, setup_logging
+from chem import ChemVocab, evaluate_molecules
+from config import Config
+from dataset import DataStatistics
+from diffusion import MolecularDiffusion
+from model import build_model
+from utils import count_parameters, set_seed, setup_logging
 
 logger = logging.getLogger(__name__)
 
@@ -215,7 +215,7 @@ def main(argv=None) -> int:
     cfg.training.mode = "rollout"
 
     # ---------------------------------------------------------------- 6. sampling
-    from .inference import generate_molecules
+    from inference import generate_molecules
 
     samples = generate_molecules(
         model, diffusion, statistics, num_samples=8, batch_size=4,
