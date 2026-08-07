@@ -76,7 +76,12 @@ class RadialBasis(nn.Module):
     def forward(self, dist: torch.Tensor) -> torch.Tensor:
         widths = self.log_widths.exp().clamp_min(1e-3)
         diff = dist.unsqueeze(-1) - self.centers
-        return torch.exp(-0.5 * (diff / widths) ** 2)
+        # Far outside the basis the Gaussian underflows to 0 while d/dcenters carries a
+        # huge factor, so the product is 0 * inf = NaN. Bounding the exponent keeps the
+        # forward value identical (exp(-40) ~ 4e-18, already negligible) and the gradient
+        # finite, so one stray large distance cannot poison the whole model.
+        exponent = (-0.5 * (diff / widths) ** 2).clamp_min(-40.0)
+        return torch.exp(exponent)
 
 
 class AdaLayerNorm(nn.Module):

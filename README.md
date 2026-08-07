@@ -231,6 +231,7 @@ arbitrary `cond_dim`.
 | `loss.every_step_weight` | `0.0` | `>0` also averages the denoising loss over all unrolled steps |
 | `loss.pos_snr_gamma` | `5.0` | min-SNR cap on the position loss; lower if geometry loss dominates |
 | `diffusion.position_scale` | `1.0` | Rescale Ångströms toward unit variance if coordinate loss is unstable |
+| `diffusion.x0_clip` | `30.0` | Bound (Å) on the `x0` reconstruction in the reverse process; keeps the rollout from diverging. `0` disables |
 | `data.max_conformers_per_molecule` | `5` | More conformers per molecule = more geometry, larger cache |
 
 ## Notes and caveats
@@ -249,3 +250,14 @@ arbitrary `cond_dim`.
   position loss plateau high, that assumption is the first thing to re-examine.
 - **Aromatic bonds.** `data.kekulize: true` is strongly recommended; with aromatic bonds as
   their own class the valency penalty has to use order 1.5 and stops being exact.
+- **Trajectory divergence (`diffusion.x0_clip`).** Recovering `x0` from `x_t` divides by
+  `sqrt(alpha_bar_t)`. At `t = T` the cosine schedule puts `alpha_bar` on its `1e-5` floor,
+  so that is a ~316× amplification: a rollout starting near `t = T` would push coordinates
+  from ~3 Å to ~1000 Å on the *first* step and never recover, sending every loss to NaN.
+  `x0_clip` bounds the reconstruction on the trajectory (the loss path stays unclamped, so
+  the denoising gradient is untouched). Training logs the measured data extent at startup
+  and warns if the bound would ever truncate a real target.
+- **NaN never silently becomes 0.** Non-finite batches are counted and reported, an
+  optimizer step with non-finite gradients is skipped rather than written into the weights
+  (under bf16 there is no `GradScaler` to catch it, and poisoning AdamW's moments is
+  unrecoverable), and a NaN epoch can never be promoted to `best.pt`.

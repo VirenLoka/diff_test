@@ -193,6 +193,30 @@ def main(argv=None) -> int:
     coord_norm = math.sqrt(sum(float(g.pow(2).sum()) for g in coord_params))
     check("coordinate branch is in the graph", coord_norm > 0, f"coord grad norm {coord_norm:.2e}")
 
+    # ------------------------------------------------- 3b. trajectory stays bounded at t=T
+    # Regression guard: reconstructing x0 divides by sqrt(alpha_bar_t), which at t = T is a
+    # ~300x amplification. Unclamped, the very first reverse step throws coordinates to
+    # ~1e3 A, the run diverges, and every loss goes NaN. The zero-init coordinate head makes
+    # this deterministic at step 0 (eps_pos == 0), so the check is exact, not statistical.
+    model.eval()
+    with torch.no_grad():
+        t_max = torch.full((args.batch_size,), diffusion.num_timesteps, device=device, dtype=torch.long)
+        traj = diffusion.q_sample(batch, t_max)
+        start_extent = traj.pos.abs().max().item()
+        peak = start_extent
+        steps_to_zero = torch.linspace(diffusion.num_timesteps, 0, cfg.rollout.steps + 1).round().long()
+        for i in range(cfg.rollout.steps):
+            t_i = torch.full((args.batch_size,), int(steps_to_zero[i]), device=device, dtype=torch.long)
+            s_i = torch.full((args.batch_size,), int(steps_to_zero[i + 1]), device=device, dtype=torch.long)
+            out_i = diffusion.denoise(model, traj, t_i, None)
+            traj = diffusion.reverse_step(traj, out_i, t_i, s_i, sampler="hard")
+            peak = max(peak, traj.pos.abs().max().item())
+    bound = diffusion.x0_clip * diffusion.pos_scale
+    check("reverse trajectory stays bounded at t=T",
+          math.isfinite(peak) and peak <= bound * 1.5 + 1.0,
+          f"start {start_extent:.2f} A -> peak {peak:.2f} A (x0_clip={bound:g} A)")
+    model.train()
+
     # ---------------------------------------------------------------- 4. per_step mode
     model.zero_grad(set_to_none=True)
     seen = []

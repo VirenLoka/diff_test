@@ -65,6 +65,12 @@ diffusion:
   discrete_prior: marginal      # noise toward the dataset marginals, not uniform
   eta: 1.0                      # 1.0 = ancestral DDPM; lower = more DDIM-like
   position_scale: 1.0           # multiplies Angstroms during training; undone at sampling
+  # Bound on the x0 reconstruction inside the reverse process, in Angstroms. At t=T the
+  # 1/sqrt(alpha_bar) factor is ~316x, so without this the first rollout step throws
+  # coordinates to ~1e3 A and the run diverges to NaN. Well outside any centred drug-like
+  # conformer, so it never binds on a plausible state; training logs the measured data
+  # extent at startup so you can confirm. 0 disables.
+  x0_clip: 30.0
 
 # --- The multi-step objective ---------------------------------------------------------
 # Each optimizer step noises a real molecule to a random t, then unrolls `steps` reverse

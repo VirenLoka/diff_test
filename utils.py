@@ -152,16 +152,22 @@ class AverageMeter:
     def reset(self) -> None:
         self.total = 0.0
         self.count = 0
+        self.skipped = 0
 
     def update(self, value: float, n: int = 1) -> None:
         if value is None or not math.isfinite(float(value)):
+            self.skipped += 1
             return
         self.total += float(value) * n
         self.count += n
 
     @property
     def avg(self) -> float:
-        return self.total / self.count if self.count else 0.0
+        # Averaging over zero finite samples means *everything* was NaN/inf. Reporting 0.0
+        # there reads as a perfect score and hides a dead run, so surface the NaN instead.
+        if self.count:
+            return self.total / self.count
+        return float("nan") if self.skipped else 0.0
 
 
 class MetricDict:
@@ -180,6 +186,12 @@ class MetricDict:
 
     def averages(self) -> Dict[str, float]:
         return {key: meter.avg for key, meter in self._meters.items()}
+
+    @property
+    def nonfinite(self) -> int:
+        """How many non-finite ``loss`` values were dropped this epoch."""
+        meter = self._meters.get("loss")
+        return meter.skipped if meter is not None else 0
 
     def reset(self) -> None:
         for meter in self._meters.values():

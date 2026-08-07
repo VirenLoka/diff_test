@@ -291,6 +291,13 @@ class MolecularDiffusion(nn.Module):
         self.num_timesteps = self.schedule.num_timesteps
         self.eta = float(diff_cfg.get("eta", 1.0))
         self.pos_scale = float(diff_cfg.get("position_scale", 1.0))
+        # Reconstructing x0 divides by sqrt(alpha_bar_t), which at t = T is a ~300x
+        # amplification (alpha_bar hits its 1e-5 floor). Left unbounded, the first reverse
+        # step of a rollout throws coordinates to ~1e3 A and the trajectory never recovers.
+        # 30 A is well outside any centred drug-like conformer, so the clamp is inert on
+        # plausible states and only truncates divergent ones; Trainer checks it against the
+        # real data extent on startup and warns if it would ever bind.
+        self.x0_clip = float(diff_cfg.get("x0_clip", 30.0))
 
         prior = str(diff_cfg.get("discrete_prior", "marginal"))
         self.register_buffer("atom_marginal", self._prior(statistics.atom_type_marginals, prior), persistent=False)
@@ -384,9 +391,19 @@ class MolecularDiffusion(nn.Module):
     # ----------------------------------------------------------------------------------
 
     def predicted_x0_pos(self, pos_t: torch.Tensor, eps: torch.Tensor, t: torch.Tensor,
-                         node_mask: torch.Tensor) -> torch.Tensor:
+                         node_mask: torch.Tensor, clip: bool = False) -> torch.Tensor:
+        """Reconstruct ``x0`` from ``pos_t`` and the predicted noise.
+
+        ``clip`` bounds the result to ``+-self.x0_clip`` (in the model's position units).
+        Pass it on the *trajectory* path -- an unclamped reconstruction at large ``t`` is
+        divided by a vanishing ``sqrt(alpha_bar)`` and diverges. Leave it off in the loss,
+        where the full-magnitude error is the signal we want a gradient from.
+        """
         ab = self.schedule.alpha_bar(t).view(-1, 1, 1)
         x0 = (pos_t - (1.0 - ab).sqrt() * eps) / ab.sqrt().clamp_min(1e-4)
+        if clip and self.x0_clip > 0:
+            bound = self.x0_clip * self.pos_scale
+            x0 = x0.clamp(-bound, bound)
         return remove_mean(x0, node_mask)
 
     def reverse_step(
@@ -405,7 +422,7 @@ class MolecularDiffusion(nn.Module):
         # --- positions: DDIM/ancestral update ------------------------------------------
         ab_t = self.schedule.alpha_bar(t).view(-1, 1, 1)
         ab_s = self.schedule.alpha_bar(s).view(-1, 1, 1)
-        x0_pos = self.predicted_x0_pos(state.pos, output.eps_pos, t, node_mask)
+        x0_pos = self.predicted_x0_pos(state.pos, output.eps_pos, t, node_mask, clip=True)
 
         # eta = 1 recovers the DDPM ancestral sampler when s == t - 1.
         sigma = self.eta * ((1.0 - ab_s) / (1.0 - ab_t).clamp_min(1e-8)).sqrt() \
@@ -629,7 +646,7 @@ class MolecularDiffusion(nn.Module):
         terminal = {}
         if self.weights["valency"] > 0 or self.weights["isolated"] > 0:
             final = MolState(
-                pos=self.predicted_x0_pos(state.pos, output.eps_pos, t, state.node_mask),
+                pos=self.predicted_x0_pos(state.pos, output.eps_pos, t, state.node_mask, clip=True),
                 atom_probs=F.softmax(output.atom_logits, -1),
                 charge_probs=F.softmax(output.charge_logits, -1),
                 bond_probs=zero_diagonal(symmetrize_pair_tensor(F.softmax(output.bond_logits, -1))),

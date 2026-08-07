@@ -38,7 +38,7 @@ from tqdm.auto import tqdm
 from chem import ChemVocab, evaluate_molecules
 from config import Config, add_config_args, load_config
 from dataset import build_dataloaders, move_batch, normalize_conditioning
-from diffusion import MolecularDiffusion
+from diffusion import MolecularDiffusion, remove_mean
 from model import build_model
 from utils import (
     EMA,
@@ -95,6 +95,8 @@ class Trainer:
                     cfg.diffusion.get("schedule", "cosine"),
                     cfg.diffusion.get("discrete_prior", "marginal"))
 
+        self._check_x0_clip()
+
         self.backprop_mode = str(cfg.get("backprop", {}).get("mode", "every_n_steps"))
         if self.backprop_mode not in ("every_n_steps", "per_step"):
             raise ValueError(f"backprop.mode must be 'every_n_steps' or 'per_step', got {self.backprop_mode!r}")
@@ -139,6 +141,7 @@ class Trainer:
         self.global_step = 0
         self.start_epoch = 0
         self.best_metric = math.inf
+        self.skipped_steps = 0
 
         if train_cfg.get("resume"):
             self._resume(str(train_cfg["resume"]))
@@ -168,6 +171,18 @@ class Trainer:
             logger.warning("training.resume points at %s, which does not exist. Starting fresh.", path)
             return
         payload = load_checkpoint(path, map_location=self.device)
+
+        # A diverged run writes NaN weights to disk. Loading them looks like a normal
+        # resume but can never recover, so fail loudly instead of burning another run.
+        poisoned = [k for k, v in payload["model"].items()
+                    if torch.is_floating_point(v) and not torch.isfinite(v).all()]
+        if poisoned:
+            raise ValueError(
+                f"{path} contains non-finite weights in {len(poisoned)} tensors "
+                f"(e.g. {poisoned[:3]}) -- this checkpoint is from a diverged run and cannot "
+                f"be resumed. Start fresh with training.resume=null."
+            )
+
         self.model.load_state_dict(payload["model"])
         self.optimizer.load_state_dict(payload["optimizer"])
         self.scheduler.load_state_dict(payload["scheduler"])
@@ -184,6 +199,35 @@ class Trainer:
     # One optimizer update
     # ----------------------------------------------------------------------------------
 
+    def _check_x0_clip(self, num_batches: int = 20) -> None:
+        """Confirm ``diffusion.x0_clip`` sits outside the real data, not inside it.
+
+        The clamp exists to stop the reverse trajectory diverging, and it is only sound if
+        genuine molecules never reach it. This measures the actual centred extent over a
+        few batches so a bad default is reported instead of silently truncating targets.
+        """
+        clip = self.diffusion.x0_clip * self.diffusion.pos_scale
+        if clip <= 0:
+            logger.warning("diffusion.x0_clip is disabled; the reverse trajectory is unbounded "
+                           "and may diverge to NaN at large t.")
+            return
+
+        extent = 0.0
+        with torch.no_grad():
+            for i, batch in enumerate(self.train_loader):
+                if i >= num_batches:
+                    break
+                pos = batch["pos"].to(self.device) * self.diffusion.pos_scale
+                mask = batch["node_mask"].to(self.device)
+                centred = remove_mean(pos, mask) * mask.unsqueeze(-1)
+                extent = max(extent, centred.abs().max().item())
+
+        logger.info("Position extent over %d batches: %.2f A (x0_clip = %.2f A)", num_batches, extent, clip)
+        if extent > clip:
+            logger.warning("diffusion.x0_clip (%.2f A) is BELOW the observed data extent (%.2f A); "
+                           "it will truncate real targets. Raise it above %.0f A.",
+                           clip, extent, math.ceil(extent))
+
     def _autocast(self):
         return torch.amp.autocast(device_type=self.device.type, dtype=self.amp_dtype,
                                   enabled=self.amp_dtype is not None)
@@ -193,6 +237,22 @@ class Trainer:
             self.scaler.unscale_(self.optimizer)
         grad_norm = torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.grad_clip).item() \
             if self.grad_clip > 0 else 0.0
+
+        # Under bf16 the GradScaler is disabled, so nothing else screens the gradients: a
+        # single non-finite batch would otherwise be written straight into the weights AND
+        # into AdamW's moments, which is unrecoverable -- every later step stays NaN.
+        # clip_grad_norm_ propagates the NaN into its return value, so this catches both
+        # inf and nan regardless of grad_clip.
+        if self.grad_clip > 0 and not math.isfinite(grad_norm):
+            self.skipped_steps += 1
+            if self.skipped_steps <= 10 or self.skipped_steps % 100 == 0:
+                logger.warning("Non-finite gradient (norm=%s); skipping update %d (%d skipped so far)",
+                               grad_norm, self.global_step, self.skipped_steps)
+            self.optimizer.zero_grad(set_to_none=True)
+            if self.scaler.is_enabled():
+                self.scaler.update()
+            return grad_norm
+
         if self.scaler.is_enabled():
             self.scaler.step(self.optimizer)
             self.scaler.update()
@@ -269,6 +329,10 @@ class Trainer:
                 self.tracker.log({**logs, "lr": self.scheduler.get_last_lr()[0]}, self.global_step, prefix="train/")
 
         bar.close()
+        if meters.nonfinite:
+            logger.warning("train epoch %d: %d/%d batches had a non-finite loss (%d optimizer "
+                           "updates skipped in total)", epoch + 1, meters.nonfinite, num_batches,
+                           self.skipped_steps)
         return meters.averages()
 
     @torch.no_grad()
@@ -297,6 +361,8 @@ class Trainer:
             bar.close()
             if self.ema is not None:
                 self.ema.restore(self.model)
+        if meters.nonfinite:
+            logger.warning("val epoch %d: %d batches had a non-finite loss", epoch + 1, meters.nonfinite)
         return meters.averages()
 
     def sample_and_score(self, epoch: int) -> Dict[str, float]:
@@ -375,7 +441,12 @@ class Trainer:
             current = val_metrics.get(monitor, train_metrics.get(monitor, math.inf))
             if save_every > 0 and (epoch + 1) % save_every == 0:
                 save_checkpoint(os.path.join(self.run_dir, "last.pt"), self._checkpoint_payload(epoch))
-            if current < self.best_metric:
+            # A NaN epoch must never win "best": it is not an improvement, and promoting a
+            # diverged model over a healthy one destroys the only good checkpoint you have.
+            if not math.isfinite(current):
+                logger.warning("epoch %d: monitored metric %r is %s; not updating best.pt",
+                               epoch + 1, monitor, current)
+            elif current < self.best_metric:
                 self.best_metric = current
                 save_checkpoint(os.path.join(self.run_dir, "best.pt"), self._checkpoint_payload(epoch))
 
